@@ -1,0 +1,56 @@
+stateDiagram-v2
+    direction TB
+    state "Пошук читача" as FindReader
+    state "Читача не знайдено" as ReaderNotFound
+    state "Вибір примірника" as PickCopy
+    state "Заявку отримано" as Submitted
+    state "Перевірка примірника" as ChkCopy
+    state "Перевірка прострочень" as ChkOverdue
+    state "Перевірка ліміту видач" as ChkLimit
+    state "Читання політики" as GetPolicy
+    state "Розрахунок терміну" as CalcDue
+    state "Запис видачі" as Inserting
+    state "Видано" as Issued
+    state "Відмовлено" as Refused
+    state "Результат невідомий" as Unknown
+    state found <<choice>>
+    state fork1 <<fork>>
+    state join1 <<join>>
+    state verdict <<choice>>
+    state dueKind <<choice>>
+
+    [*] --> FindReader: бібліотекар вводить email, UI надсилає findReader
+    FindReader --> found: findByEmail до ReaderRepository
+    found --> ReaderNotFound: відповідь null, LoanService надсилає ReaderNotFound до UI
+    found --> PickCopy: відповідь Reader, LoanService надсилає ReaderCard до UI
+    ReaderNotFound --> [*]
+    PickCopy --> Submitted: бібліотекар підтверджує, UI надсилає submitLoan
+
+    Submitted --> fork1
+    fork1 --> ChkCopy: hasOpenLoan до LoanRepository
+    fork1 --> ChkOverdue: countOverdueLoans до LoanRepository
+    fork1 --> ChkLimit: countOpenLoans до LoanRepository
+    fork1 --> GetPolicy: getPolicy до LoanPolicy
+    ChkCopy --> join1: відповідь busy
+    ChkOverdue --> join1: відповідь overdueCount
+    ChkLimit --> join1: відповідь openCount
+    GetPolicy --> join1: відповідь параметри політики
+    join1 --> verdict
+
+    verdict --> Refused: 1 busy = true, LoanRefused «Примірник уже виданий»
+    verdict --> Refused: 2 overdueCount більше 0, LoanRefused «Є прострочена видача»
+    verdict --> Refused: 3 openCount не менше maxOpenLoans, LoanRefused «Досягнуто ліміт відкритих видач»
+    verdict --> Refused: 4 термін задано і поза minDays…maxDays, LoanRefused «Некоректний термін»
+    verdict --> dueKind: порушень немає
+
+    dueKind --> CalcDue: термін не задано, calcDueDate із defaultDays
+    dueKind --> CalcDue: термін задано і допустимий, acceptDueDate
+    CalcDue --> Inserting: insertLoan до LoanRepository
+
+    Inserting --> Issued: Loan, далі LoanConfirmation
+    Inserting --> Refused: DuplicateOpenLoanError
+    Inserting --> Unknown: таймаут 5 с
+
+    Issued --> [*]
+    Refused --> [*]
+    Unknown --> [*]
